@@ -15,7 +15,7 @@
   #drop.dragover { border-color:#f4c430; background:#222; }
   .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:16px; }
   .card { background:#1e1e1e; border-radius:8px; overflow:hidden; position:relative; }
-  .card img { width:100%; display:block; }
+  .card img { width:100%; display:block; background:#000; }
   .overlay { position:absolute; border:3px solid #f4c430; box-shadow:0 0 0 9999px rgba(0,0,0,0.55); pointer-events:none; }
   .info { padding:8px; font-size:13px; }
   .warn { color:#ff6b6b; font-weight:bold; }
@@ -25,11 +25,12 @@
   .actions button { flex:1; font-size:12px; padding:6px; }
   #updateBanner { display:none; background:#f4c430; color:#000; padding:10px 16px; border-radius:8px; margin-bottom:12px; font-weight:bold; text-align:center; }
   #updateBanner a { color:#000; text-decoration:underline; }
+  #progress { display:none; margin-bottom:12px; color:#f4c430; font-size:14px; }
 </style>
 </head>
 <body>
 <div id="updateBanner"></div>
-<h1>Preview de recorte – 10×15 y otros <small style="font-size:14px;color:#aaa;">v1.1</small></h1>
+<h1>Preview de recorte – 10×15 y otros <small style="font-size:14px;color:#aaa;">v1.2</small></h1>
 <div class="controls">
   <label>Tamaño: 
     <select id="size">
@@ -57,15 +58,14 @@
   <button onclick="clearAll()">Limpiar</button>
   <button class="primary" onclick="downloadAll()">Descargar todas recortadas</button>
 </div>
+<div id="progress"></div>
 <div id="drop">Arrastra aquí las fotos o haz clic en “Seleccionar fotos”</div>
 <div class="grid" id="grid"></div>
 
 <script>
-const VERSION = '1.1';
+const VERSION = '1.2';
 const LIVE_URL = 'https://edwinsmithoc-collab.github.io/preview-recorte-fotos/';
-const RAW_URL = 'https://raw.githubusercontent.com/edwinsmithoc-collab/preview-recorte-fotos/main/index.html';
 
-// Banner de actualización si se abre como archivo local
 if (location.protocol === 'file:') {
   const banner = document.getElementById('updateBanner');
   banner.style.display = 'block';
@@ -78,6 +78,7 @@ const dpiSelect = document.getElementById('dpi');
 const fileInput = document.getElementById('file');
 const drop = document.getElementById('drop');
 const grid = document.getElementById('grid');
+const progressEl = document.getElementById('progress');
 let files = [];
 
 fileInput.onchange = e => loadFiles(e.target.files);
@@ -89,24 +90,67 @@ drop.ondrop = e => { e.preventDefault(); drop.classList.remove('dragover'); load
 sizeSelect.onchange = modeSelect.onchange = render;
 
 function clearAll() {
+  files.forEach(item => {
+    if (item.thumbUrl) URL.revokeObjectURL(item.thumbUrl);
+    if (item.fullUrl) URL.revokeObjectURL(item.fullUrl);
+  });
   files = [];
   grid.innerHTML = '';
+  progressEl.style.display = 'none';
 }
 
-function loadFiles(list) {
-  for (const f of list) {
-    if (!f.type.startsWith('image/')) continue;
-    const reader = new FileReader();
-    reader.onload = e => {
-      const img = new Image();
-      img.onload = () => {
-        files.push({ name: f.name, img, w: img.width, h: img.height });
-        render();
-      };
-      img.src = e.target.result;
-    };
-    reader.readAsDataURL(f);
+async function loadFiles(list) {
+  const imageFiles = Array.from(list).filter(f => f.type.startsWith('image/'));
+  if (imageFiles.length === 0) return;
+
+  progressEl.style.display = 'block';
+  progressEl.textContent = `Cargando 0 / ${imageFiles.length}...`;
+
+  const BATCH = 4;
+  for (let i = 0; i < imageFiles.length; i += BATCH) {
+    const batch = imageFiles.slice(i, i + BATCH);
+    await Promise.all(batch.map(f => loadOne(f)));
+    progressEl.textContent = `Cargando ${Math.min(i + BATCH, imageFiles.length)} / ${imageFiles.length}...`;
   }
+
+  progressEl.style.display = 'none';
+  render();
+}
+
+function loadOne(file) {
+  return new Promise(resolve => {
+    const fullUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      // Crear miniatura para la vista previa (máx 600px lado largo)
+      const maxSide = 600;
+      let tw = img.width, th = img.height;
+      if (tw > maxSide || th > maxSide) {
+        if (tw > th) { th = Math.round(th * maxSide / tw); tw = maxSide; }
+        else { tw = Math.round(tw * maxSide / th); th = maxSide; }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = tw;
+      canvas.height = th;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, tw, th);
+      canvas.toBlob(blob => {
+        const thumbUrl = URL.createObjectURL(blob);
+        files.push({
+          name: file.name,
+          fullUrl,
+          thumbUrl,
+          w: img.width,
+          h: img.height,
+          thumbW: tw,
+          thumbH: th
+        });
+        resolve();
+      }, 'image/jpeg', 0.85);
+    };
+    img.onerror = () => resolve();
+    img.src = fullUrl;
+  });
 }
 
 function parseSize() {
@@ -157,8 +201,9 @@ function render() {
     const card = document.createElement('div');
     card.className = 'card';
 
-    const img = item.img.cloneNode();
-    img.style.display = 'block';
+    const img = document.createElement('img');
+    img.src = item.thumbUrl;
+    img.alt = item.name;
     card.appendChild(img);
 
     const overlay = document.createElement('div');
@@ -194,10 +239,18 @@ function render() {
   }
 }
 
-function cropToCanvas(item) {
+async function cropToCanvas(item) {
   const params = getCropParams(item);
   const { cmW, cmH } = parseSize();
   const use300 = dpiSelect.value === '300';
+
+  // Cargar la imagen original solo al exportar
+  const img = new Image();
+  await new Promise((resolve, reject) => {
+    img.onload = resolve;
+    img.onerror = reject;
+    img.src = item.fullUrl;
+  });
 
   let outW, outH;
   if (use300) {
@@ -217,13 +270,13 @@ function cropToCanvas(item) {
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(item.img, params.srcX, params.srcY, params.srcW, params.srcH, 0, 0, outW, outH);
+  ctx.drawImage(img, params.srcX, params.srcY, params.srcW, params.srcH, 0, 0, outW, outH);
   return canvas;
 }
 
-function downloadCropped(index) {
+async function downloadCropped(index) {
   const item = files[index];
-  const canvas = cropToCanvas(item);
+  const canvas = await cropToCanvas(item);
   const base = item.name.replace(/\.[^.]+$/, '');
   const dpiTag = dpiSelect.value === '300' ? '_300dpi' : '';
   const filename = base + '_recortada' + dpiTag + '.jpg';
@@ -233,16 +286,19 @@ function downloadCropped(index) {
     a.href = URL.createObjectURL(blob);
     a.download = filename;
     a.click();
-    URL.revokeObjectURL(a.href);
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }, 'image/jpeg', 0.92);
 }
 
 async function downloadAll() {
   if (files.length === 0) return alert('No hay fotos cargadas');
+  progressEl.style.display = 'block';
   for (let i = 0; i < files.length; i++) {
-    downloadCropped(i);
-    await new Promise(r => setTimeout(r, 500));
+    progressEl.textContent = `Exportando ${i + 1} / ${files.length}...`;
+    await downloadCropped(i);
+    await new Promise(r => setTimeout(r, 300));
   }
+  progressEl.style.display = 'none';
 }
 </script>
 </body>
