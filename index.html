@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Preview Recorte Fotos - Vays</title>
+<style>
+  body { font-family: system-ui, Arial, sans-serif; background:#111; color:#eee; margin:0; padding:16px; }
+  h1 { margin:0 0 12px; font-size:22px; color:#f4c430; }
+  .controls { background:#222; padding:12px; border-radius:8px; margin-bottom:16px; display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+  button, select, input { background:#333; color:#fff; border:1px solid #555; padding:8px 12px; border-radius:4px; cursor:pointer; font-size:14px; }
+  button:hover { background:#444; }
+  button.primary { background:#b8860b; border-color:#f4c430; color:#000; font-weight:bold; }
+  button.primary:hover { background:#d4a017; }
+  #drop { border:2px dashed #555; padding:30px; text-align:center; border-radius:8px; margin-bottom:16px; background:#1a1a1a; }
+  #drop.dragover { border-color:#f4c430; background:#222; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:16px; }
+  .card { background:#1e1e1e; border-radius:8px; overflow:hidden; position:relative; }
+  .card img { width:100%; display:block; }
+  .overlay { position:absolute; border:3px solid #f4c430; box-shadow:0 0 0 9999px rgba(0,0,0,0.55); pointer-events:none; }
+  .info { padding:8px; font-size:13px; }
+  .warn { color:#ff6b6b; font-weight:bold; }
+  .ok { color:#51cf66; }
+  .filename { font-size:11px; color:#aaa; word-break:break-all; }
+  .actions { padding:0 8px 8px; display:flex; gap:6px; }
+  .actions button { flex:1; font-size:12px; padding:6px; }
+</style>
+</head>
+<body>
+<h1>Preview de recorte – 10×15 y otros</h1>
+<div class="controls">
+  <label>Tamaño: 
+    <select id="size">
+      <option value="2:3|10x15" selected>10×15 (2:3)</option>
+      <option value="13:18|13x18">13×18</option>
+      <option value="15:20|15x20">15×20</option>
+      <option value="1:1|10x10">Cuadrado 10×10</option>
+      <option value="4:3|13x10">4:3 (móvil)</option>
+    </select>
+  </label>
+  <label>Modo: 
+    <select id="mode">
+      <option value="fill" selected>FILL (llena y corta)</option>
+      <option value="fit">FIT (encaja, márgenes)</option>
+    </select>
+  </label>
+  <label>Resolución: 
+    <select id="dpi">
+      <option value="original" selected>Original</option>
+      <option value="300">300 dpi</option>
+    </select>
+  </label>
+  <button onclick="document.getElementById('file').click()">Seleccionar fotos</button>
+  <input type="file" id="file" multiple accept="image/*" style="display:none">
+  <button onclick="clearAll()">Limpiar</button>
+  <button class="primary" onclick="downloadAll()">Descargar todas recortadas</button>
+</div>
+<div id="drop">Arrastra aquí las fotos o haz clic en “Seleccionar fotos”</div>
+<div class="grid" id="grid"></div>
+
+<script>
+const sizeSelect = document.getElementById('size');
+const modeSelect = document.getElementById('mode');
+const dpiSelect = document.getElementById('dpi');
+const fileInput = document.getElementById('file');
+const drop = document.getElementById('drop');
+const grid = document.getElementById('grid');
+let files = [];
+
+fileInput.onchange = e => loadFiles(e.target.files);
+drop.onclick = () => fileInput.click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('dragover'); };
+drop.ondragleave = () => drop.classList.remove('dragover');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('dragover'); loadFiles(e.dataTransfer.files); };
+
+sizeSelect.onchange = modeSelect.onchange = render;
+
+function clearAll() {
+  files = [];
+  grid.innerHTML = '';
+}
+
+function loadFiles(list) {
+  for (const f of list) {
+    if (!f.type.startsWith('image/')) continue;
+    const reader = new FileReader();
+    reader.onload = e => {
+      const img = new Image();
+      img.onload = () => {
+        files.push({ name: f.name, img, w: img.width, h: img.height });
+        render();
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(f);
+  }
+}
+
+function parseSize() {
+  const [ratioStr, sizeStr] = sizeSelect.value.split('|');
+  const [rw, rh] = ratioStr.split(':').map(Number);
+  const [cmW, cmH] = sizeStr.split('x').map(Number);
+  return { targetRatio: rw / rh, cmW, cmH };
+}
+
+function getCropParams(item) {
+  const { targetRatio } = parseSize();
+  const mode = modeSelect.value;
+  const ratio = item.w / item.h;
+
+  let cropW = 100, cropH = 100, left = 0, top = 0;
+  let cut = 0;
+  let srcX = 0, srcY = 0, srcW = item.w, srcH = item.h;
+
+  if (mode === 'fill') {
+    if (ratio > targetRatio) {
+      const newW = item.h * targetRatio;
+      srcX = (item.w - newW) / 2;
+      srcW = newW;
+      cropW = (targetRatio / ratio) * 100;
+      left = (100 - cropW) / 2;
+      cut = ((ratio - targetRatio) / ratio * 100).toFixed(1);
+    } else {
+      const newH = item.w / targetRatio;
+      srcY = (item.h - newH) / 2;
+      srcH = newH;
+      cropH = (ratio / targetRatio) * 100;
+      top = (100 - cropH) / 2;
+      cut = ((targetRatio - ratio) / targetRatio * 100).toFixed(1);
+    }
+  }
+
+  return { cropW, cropH, left, top, cut, srcX, srcY, srcW, srcH };
+}
+
+function render() {
+  grid.innerHTML = '';
+  const mode = modeSelect.value;
+
+  for (let i = 0; i < files.length; i++) {
+    const item = files[i];
+    const params = getCropParams(item);
+
+    const card = document.createElement('div');
+    card.className = 'card';
+
+    const img = item.img.cloneNode();
+    img.style.display = 'block';
+    card.appendChild(img);
+
+    const overlay = document.createElement('div');
+    overlay.className = 'overlay';
+    overlay.style.width = params.cropW + '%';
+    overlay.style.height = params.cropH + '%';
+    overlay.style.left = params.left + '%';
+    overlay.style.top = params.top + '%';
+    card.appendChild(overlay);
+
+    const info = document.createElement('div');
+    info.className = 'info';
+
+    const dpi10x15 = Math.min(item.w / 5.9, item.h / 3.94);
+    const quality = dpi10x15 >= 200 ? '<span class="ok">Calidad OK</span>' : '<span class="warn">Baja calidad</span>';
+
+    info.innerHTML = `
+      <div class="filename">${item.name}</div>
+      <div>${item.w} × ${item.h} px</div>
+      <div>${quality} · ${mode === 'fill' ? `Se corta ~${params.cut}%` : 'Sin corte (FIT)'}</div>
+    `;
+    card.appendChild(info);
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const btn = document.createElement('button');
+    btn.textContent = 'Descargar recortada';
+    btn.onclick = () => downloadCropped(i);
+    actions.appendChild(btn);
+    card.appendChild(actions);
+
+    grid.appendChild(card);
+  }
+}
+
+function cropToCanvas(item) {
+  const params = getCropParams(item);
+  const { cmW, cmH } = parseSize();
+  const use300 = dpiSelect.value === '300';
+
+  let outW, outH;
+  if (use300) {
+    // 300 dpi: cm → pulgadas → px
+    outW = Math.round((cmW / 2.54) * 300);
+    outH = Math.round((cmH / 2.54) * 300);
+    // Ajustar orientación según el recorte real
+    if (params.srcW / params.srcH < 1) {
+      // portrait
+      [outW, outH] = [outH, outW];
+    }
+  } else {
+    outW = Math.round(params.srcW);
+    outH = Math.round(params.srcH);
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(item.img, params.srcX, params.srcY, params.srcW, params.srcH, 0, 0, outW, outH);
+  return canvas;
+}
+
+function downloadCropped(index) {
+  const item = files[index];
+  const canvas = cropToCanvas(item);
+  const base = item.name.replace(/\.[^.]+$/, '');
+  const dpiTag = dpiSelect.value === '300' ? '_300dpi' : '';
+  const filename = base + '_recortada' + dpiTag + '.jpg';
+
+  canvas.toBlob(blob => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }, 'image/jpeg', 0.92);
+}
+
+async function downloadAll() {
+  if (files.length === 0) return alert('No hay fotos cargadas');
+  for (let i = 0; i < files.length; i++) {
+    downloadCropped(i);
+    await new Promise(r => setTimeout(r, 500));
+  }
+}
+</script>
+</body>
+</html>
