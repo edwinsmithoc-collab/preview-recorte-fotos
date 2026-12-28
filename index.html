@@ -23,10 +23,13 @@
   .filename { font-size:11px; color:#aaa; word-break:break-all; }
   .actions { padding:0 8px 8px; display:flex; gap:6px; }
   .actions button { flex:1; font-size:12px; padding:6px; }
+  #updateBanner { display:none; background:#f4c430; color:#000; padding:10px 16px; border-radius:8px; margin-bottom:12px; font-weight:bold; text-align:center; }
+  #updateBanner a { color:#000; text-decoration:underline; }
 </style>
 </head>
 <body>
-<h1>Preview de recorte – 10×15 y otros</h1>
+<div id="updateBanner"></div>
+<h1>Preview de recorte – 10×15 y otros <small style="font-size:14px;color:#aaa;">v1.1</small></h1>
 <div class="controls">
   <label>Tamaño: 
     <select id="size">
@@ -58,6 +61,17 @@
 <div class="grid" id="grid"></div>
 
 <script>
+const VERSION = '1.1';
+const LIVE_URL = 'https://edwinsmithoc-collab.github.io/preview-recorte-fotos/';
+const RAW_URL = 'https://raw.githubusercontent.com/edwinsmithoc-collab/preview-recorte-fotos/main/index.html';
+
+// Banner de actualización si se abre como archivo local
+if (location.protocol === 'file:') {
+  const banner = document.getElementById('updateBanner');
+  banner.style.display = 'block';
+  banner.innerHTML = `⚠️ Estás usando una copia local. Para que se actualice solo, abre siempre esta dirección:<br><a href="${LIVE_URL}" target="_blank">${LIVE_URL}</a>`;
+}
+
 const sizeSelect = document.getElementById('size');
 const modeSelect = document.getElementById('mode');
 const dpiSelect = document.getElementById('dpi');
@@ -187,12 +201,9 @@ function cropToCanvas(item) {
 
   let outW, outH;
   if (use300) {
-    // 300 dpi: cm → pulgadas → px
     outW = Math.round((cmW / 2.54) * 300);
     outH = Math.round((cmH / 2.54) * 300);
-    // Ajustar orientación según el recorte real
     if (params.srcW / params.srcH < 1) {
-      // portrait
       [outW, outH] = [outH, outW];
     }
   } else {
